@@ -1,5 +1,4 @@
 @echo off
-chcp 65001 >nul
 title PUSH_TO_GITHUB
 cd /d "%~dp0"
 

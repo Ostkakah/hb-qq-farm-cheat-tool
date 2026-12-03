@@ -27,3 +27,7 @@ web/public/dashboard/** merge=ours
 #   2) 只有上游本次是「功能性新增/删减」牵动的那个 UI 元素，才并入这部分改动；
 #   3) 数据、接口、协议等功能逻辑：正常并入上游。
 
+
+# Windows 批处理必须使用 CRLF，否则 cmd 解析时行边界错乱、中文被截断
+*.bat text eol=crlf
+*.cmd text eol=crlf
