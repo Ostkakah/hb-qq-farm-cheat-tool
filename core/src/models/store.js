@@ -912,7 +912,7 @@ const DEFAULT_LOGIN_LINKS = {
 
 const DEFAULT_CAPTURE_CONFIG = {
     defaultsVersion: 1,
-    enabled: true,
+    enabled: false,
     embedded: true,
     apiBase: 'http://127.0.0.1:8450',
     apiToken: '',

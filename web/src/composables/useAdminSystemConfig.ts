@@ -43,7 +43,7 @@ const defaultSystemConfigValues: SystemConfig = {
 }
 
 const defaultCaptureConfig: CaptureConfig = {
-  enabled: true,
+  enabled: false,
   embedded: true,
   running: false,
   apiBase: 'http://127.0.0.1:8450',

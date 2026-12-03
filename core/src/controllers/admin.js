@@ -628,7 +628,7 @@ function startAdminServer(dataProvider) {
     getRuntimeConfig,
     updateRuntimeConfig,
   });
-  // 面板启动时按配置自动运行抓包服务（enabled=true 时嵌入本进程，默认开启）
+  // 面板启动时按配置运行抓包服务（enabled=true 时嵌入本进程，默认关闭）
   startEmbeddedCaptureService();
   registerAdminCaptureRoutes({
     app,
@@ -876,9 +876,10 @@ function startAdminServer(dataProvider) {
   };
 
   const adminPort = CONFIG.adminPort || 3007;
-  server = app.listen(adminPort, "0.0.0.0", () => {
+  server = app.listen(adminPort, CONFIG.adminHost || "127.0.0.1", () => {
     adminLogger.info("admin panel started", {
       url: `http://localhost:${  adminPort}`,
+      host: CONFIG.adminHost || "127.0.0.1",
       port: adminPort,
     });
   });

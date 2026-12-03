@@ -64,6 +64,7 @@ const CONFIG = {
     farmCheckIntervalMax: 5000,        // 农场检查最大间隔 5秒
     friendCheckIntervalMin: 12000,     // 好友检查最小间隔 12秒
     friendCheckIntervalMax: 15000,     // 好友检查最大间隔 15秒
+    adminHost: String(process.env.ADMIN_HOST || '127.0.0.1'),
     adminPort: Number(process.env.ADMIN_PORT),
     adminPassword: process.env.ADMIN_PASSWORD
 };
