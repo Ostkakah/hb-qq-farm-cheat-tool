@@ -51,7 +51,7 @@ const errorMessage = ref('')
 const wxAccountName = ref('')
 const qqEnabled = ref(false)
 const qqAccountName = ref('')
-// 官方 QQ 扫码（q.qq.com IDE 扫码换 Code）：不依赖 NapCat，单机版也能用
+// 官方 QQ 扫码（q.qq.com IDE 扫码换 Code）：可能受腾讯接口限制，失败时改用抓包登录
 const qqScanImage = ref('')
 const qqScanCode = ref('')
 const qqScanStatus = ref('点击获取二维码')
@@ -738,7 +738,7 @@ useModalFocus(() => props.show, modalSurface, close)
             </p>
           </div>
           <div class="text-center text-xs opacity-60" :style="{ color: 'var(--theme-text)' }">
-            使用 QQ 扫描二维码登录，成功后会自动添加账号
+            使用 QQ 扫描二维码登录；若提示 -3000，请改用「抓包登录」或「手动填码」
           </div>
         </div>
 
