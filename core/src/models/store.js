@@ -592,7 +592,11 @@ const DEFAULT_ACCOUNT_CONFIG = {
     automation: DEFAULT_AUTOMATION,
     autoCodeRefresh: {
         enabled: false,
-        intervalMinutes: 60
+        intervalMinutes: 60,
+        // 被顶号（玩家在手机上登了同一个号）后是否自动顶回去。
+        // 关掉 = 把号让给手机，机器人不再和手机抢这个号（该号期间不种菜）。
+        kickoutRelogin: true,
+        kickoutDelayMinutes: 5
     },
     plantingStrategy: 'max_exp',
     prioritize2x2Crops: false,
@@ -863,7 +867,9 @@ function cloneAccountConfig(config = DEFAULT_ACCOUNT_CONFIG) {
         automation: auto,
         autoCodeRefresh: {
             enabled: config.autoCodeRefresh && config.autoCodeRefresh.enabled === true,
-            intervalMinutes: Math.max(1, Math.min(1440, Number(config.autoCodeRefresh && config.autoCodeRefresh.intervalMinutes) || 60))
+            intervalMinutes: Math.max(1, Math.min(1440, Number(config.autoCodeRefresh && config.autoCodeRefresh.intervalMinutes) || 60)),
+            kickoutRelogin: !(config.autoCodeRefresh && config.autoCodeRefresh.kickoutRelogin === false),
+            kickoutDelayMinutes: Math.max(0, Math.min(120, Number((config.autoCodeRefresh && config.autoCodeRefresh.kickoutDelayMinutes) ?? 5) || 0))
         },
         intervals: { ...config.intervals || DEFAULT_ACCOUNT_CONFIG.intervals },
         friendQuietHours: { ...config.friendQuietHours || DEFAULT_ACCOUNT_CONFIG.friendQuietHours },
@@ -991,7 +997,9 @@ function normalizeAccountConfig(raw, fallbackConfig = accountFallbackConfig) {
     if (input.autoCodeRefresh && typeof input.autoCodeRefresh === 'object') {
         cfg.autoCodeRefresh = {
             enabled: input.autoCodeRefresh.enabled === true,
-            intervalMinutes: Math.max(1, Math.min(1440, Number(input.autoCodeRefresh.intervalMinutes) || 60))
+            intervalMinutes: Math.max(1, Math.min(1440, Number(input.autoCodeRefresh.intervalMinutes) || 60)),
+            kickoutRelogin: input.autoCodeRefresh.kickoutRelogin !== false,
+            kickoutDelayMinutes: Math.max(0, Math.min(120, Number(input.autoCodeRefresh.kickoutDelayMinutes ?? 5) || 0))
         };
     }
 

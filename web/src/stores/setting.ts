@@ -130,6 +130,10 @@ export interface UIConfig {
 export interface AutoCodeRefreshConfig {
   enabled: boolean
   intervalMinutes: number
+  // 被顶号（玩家在手机上登了同一个号）后是否自动顶回去；关闭 = 把号让给手机
+  kickoutRelogin: boolean
+  // 顶回延迟（分钟），0 = 立刻顶回
+  kickoutDelayMinutes: number
 }
 
 export interface SettingsState {
@@ -183,6 +187,8 @@ function createDefaultAutoCodeRefresh(): AutoCodeRefreshConfig {
   return {
     enabled: false,
     intervalMinutes: 60,
+    kickoutRelogin: true,
+    kickoutDelayMinutes: 5,
   }
 }
 
