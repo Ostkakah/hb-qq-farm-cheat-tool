@@ -7,6 +7,7 @@ import AccountFeatureSettings from '@/components/settings/AccountFeatureSettings
 import AccountSettingsTab from '@/components/settings/AccountSettingsTab.vue'
 import RanchSettings from '@/components/settings/RanchSettings.vue'
 import OfflineReminderCard from '@/components/settings/OfflineReminderCard.vue'
+import AutostartCard from '@/components/settings/AutostartCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useAccountSettings } from '@/composables/settings/useAccountSettings'
 import { useAutomationSettings } from '@/composables/settings/useAutomationSettings'
@@ -21,9 +22,9 @@ const userStore = useUserStore()
 const sceneStore = useSceneStore()
 const route = useRoute()
 
-type SettingsTabKey = 'account' | 'account-config' | 'notification'
+type SettingsTabKey = 'account' | 'account-config' | 'notification' | 'autostart'
 
-const SETTINGS_TAB_KEYS: SettingsTabKey[] = ['account', 'account-config', 'notification']
+const SETTINGS_TAB_KEYS: SettingsTabKey[] = ['account', 'account-config', 'notification', 'autostart']
 const LEGACY_SETTINGS_TABS: Record<string, SettingsTabKey> = {
   'strategy': 'account-config',
   'automation': 'account-config',
@@ -65,7 +66,11 @@ const tabs = [
   { key: 'account', label: '账号管理', icon: 'i-carbon-user-settings' },
   { key: 'account-config', label: '账号设置', icon: 'i-carbon-settings-adjust' },
   { key: 'notification', label: '通知设置', icon: 'i-carbon-notification' },
+  { key: 'autostart', label: '开机自启', icon: 'i-carbon-power' },
 ] as const
+
+// 开机自启是机器级开关，只有管理员能改，普通用户不显示这个标签页
+const visibleTabs = computed(() => (userIsAdmin.value ? tabs : tabs.filter(tab => tab.key !== 'autostart')))
 
 const modalVisible = ref(false)
 const defaultPlanSettingId = ref('')
@@ -314,7 +319,7 @@ onMounted(async () => {
       <div class="border-b border-gray-200 dark:border-gray-700">
         <nav ref="settingsTabsNav" class="flex gap-1 overflow-x-auto p-2">
           <button
-            v-for="tab in tabs"
+            v-for="tab in visibleTabs"
             :key="tab.key"
             :data-settings-tab="tab.key"
             class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-all"
@@ -416,6 +421,10 @@ onMounted(async () => {
             @open-docs="openChannelDocs"
             @test="handleTestOffline"
           />
+        </div>
+
+        <div v-else-if="activeTab === 'autostart'" class="space-y-4">
+          <AutostartCard />
         </div>
       </div>
     </div>
