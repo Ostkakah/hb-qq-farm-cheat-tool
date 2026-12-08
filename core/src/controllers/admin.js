@@ -69,6 +69,7 @@ const { registerAdminSettingsRoutes } = require("./admin-settings-routes");
 const { registerAdminShopRoutes } = require("./admin-shop-routes");
 const { createAdminSessionManager } = require("./admin-session-manager");
 const { registerAdminSystemRoutes } = require("./admin-system-routes");
+const { registerAdminAutostartRoutes } = require("./admin-autostart-routes");
 const userStore = require("../models/user-store");
 
 const adminLogger = createModuleLogger("admin");
@@ -628,6 +629,8 @@ function startAdminServer(dataProvider) {
     getRuntimeConfig,
     updateRuntimeConfig,
   });
+  // 开机自启（Windows 计划任务）：面板上「开机自启」开关的后端
+  registerAdminAutostartRoutes({ app, requireAdminRole, sendProviderError });
   // 面板启动时按配置运行抓包服务（enabled=true 时嵌入本进程，默认关闭）
   startEmbeddedCaptureService();
   registerAdminCaptureRoutes({
