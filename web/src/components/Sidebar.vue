@@ -424,7 +424,7 @@ async function handleLogout() {
         <div class="flex items-center gap-2">
           <span>Web v{{ version }}</span>
           <a
-            href="https://github.com/Asunxu/qq-farm-bot-404"
+            href="https://github.com/Ostkakah/hb-qq-farm-cheat-tool"
             target="_blank"
             rel="noopener noreferrer"
             title="开源地址"
