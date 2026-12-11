@@ -6,6 +6,8 @@ import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 interface AutoCodeRefreshConfig {
   enabled: boolean
   intervalMinutes: number
+  kickoutRelogin?: boolean
+  kickoutDelayMinutes?: number
 }
 
 withDefaults(defineProps<{
@@ -89,6 +91,27 @@ const config = defineModel<AutoCodeRefreshConfig>('config', { required: true })
             <span class="i-carbon-renew mr-1" />
             立即刷新
           </BaseButton>
+        </div>
+      </div>
+
+      <div class="mt-3 space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
+        <BaseSwitch
+          :model-value="config.kickoutRelogin !== false"
+          label="被顶号后自动顶回"
+        />
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          同一账号只能在一个端登录：在手机上登了这个号，机器人会被顶下线。开启后机器人会自动顶回去（顶回会把手机挤下线）；
+          关闭则把号让给手机，该号期间机器人不种菜。
+        </p>
+        <div v-if="config.kickoutRelogin !== false" class="flex flex-col gap-1.5 sm:w-48">
+          <BaseInput
+            v-model.number="config.kickoutDelayMinutes"
+            label="顶回延迟(分钟，0=立即)"
+            type="number"
+            min="0"
+            max="120"
+            placeholder="5"
+          />
         </div>
       </div>
     </div>

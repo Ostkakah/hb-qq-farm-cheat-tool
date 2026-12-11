@@ -23,7 +23,19 @@ const FARM_ROWS = 6;
 let reserved2x2GroupKeys = [];
 let last2x2WaitingSignature = '';
 const failed2x2Retries = new Map();
+// 2x2 预留的开始时间：groupKey → 首次预留的时刻。
+// 预留区里已经空着的地会被 1x1 种植器跳过，等不到区域清空就一直空着。
+// 超过下面的上限就释放预留，把地还给普通种植（宁可少种 2x2，也别让地空着）。
+const reserved2x2Since = new Map();
+// 最近一次因等待超时而被释放的 2x2 预留区（调用方用来打日志）
+let expired2x2Groups = [];
 const TWO_BY_TWO_RETRY_DELAY_MS = 30_000;
+// 2x2 预留最长等待（分钟）。0 = 不限制。
+const TWO_BY_TWO_RESERVE_MAX_WAIT_MIN = Math.max(
+    0,
+    Number.parseInt(process.env.FARM_2X2_RESERVE_MAX_WAIT_MIN, 10) || 30,
+);
+const TWO_BY_TWO_RESERVE_MAX_WAIT_MS = TWO_BY_TWO_RESERVE_MAX_WAIT_MIN * 60 * 1000;
 // 同一批种下的普通作物会因请求间隔产生少量成熟时间偏差。
 // 这类偏差不应让 2x2 预留区向后排漂移；一分钟内视为同时清空。
 const TWO_BY_TWO_CLEAR_TIME_TOLERANCE_SEC = 60;
@@ -442,10 +454,30 @@ function select2x2Reservations(groups, emptyLandIds, desiredCount, lands) {
   search(0, [], new Set(), 0);
   const selected = best.map(item => item.group);
 
-  reserved2x2GroupKeys = selected
+  // 预留超时未清空 → 释放，把这些地还给普通种植。
+  // 预留区里已经空着的地会被 1x1 种植器跳过；没有上限的话，区域迟迟腾不出来时
+  // 那 1~2 块地会一直空着（实测最长能空好几个小时）。
+  const now = Date.now();
+  const expired = [];
+  const kept = [];
+  for (const group of selected) {
+    if (group.landIds.every(id => emptySet.has(id))) { kept.push(group); continue; }
+    const since = reserved2x2Since.get(group.key) || 0;
+    if (TWO_BY_TWO_RESERVE_MAX_WAIT_MS > 0 && since > 0 && now - since > TWO_BY_TWO_RESERVE_MAX_WAIT_MS) {
+      expired.push(group);
+      continue;
+    }
+    if (!since) reserved2x2Since.set(group.key, now);
+    kept.push(group);
+  }
+  reserved2x2GroupKeys = kept
     .filter(group => !group.landIds.every(id => emptySet.has(id)))
     .map(group => group.key);
-  return selected;
+  for (const key of [...reserved2x2Since.keys()]) {
+    if (!reserved2x2GroupKeys.includes(key)) reserved2x2Since.delete(key);
+  }
+  expired2x2Groups = expired;
+  return kept;
 }
 
 function expandRemoved2x2Lands(emptyLandIds, removedLandIds, lands) {
@@ -489,6 +521,8 @@ async function plant2x2Seed(seedId, group) {
 async function plantPrioritized2x2Crops(emptyLandIds, lands, accountId) {
   if (!getPrioritize2x2Crops(accountId)) {
     reserved2x2GroupKeys = [];
+    reserved2x2Since.clear();
+    expired2x2Groups = [];
     last2x2WaitingSignature = '';
     return { reservedLandIds: [], plantedMasterIds: [], plantedCount: 0, occupiedCount: 0 };
   }
@@ -517,17 +551,27 @@ async function plantPrioritized2x2Crops(emptyLandIds, lands, accountId) {
   const totalSeedCount = size2Seeds.reduce((sum, seed) => sum + seed.count, 0);
   if (totalSeedCount <= 0) {
     reserved2x2GroupKeys = [];
+    reserved2x2Since.clear();
+    expired2x2Groups = [];
     last2x2WaitingSignature = '';
     return { reservedLandIds: [], plantedMasterIds: [], plantedCount: 0, occupiedCount: 0 };
   }
 
   const groups = build2x2LandGroups(lands);
+  expired2x2Groups = [];
   const reservations = select2x2Reservations(
     groups,
     emptyLandIds,
     Math.min(totalSeedCount, groups.length),
     lands
   );
+  if (expired2x2Groups.length > 0) {
+    log('种植', `2x2 预留等待超过 ${TWO_BY_TWO_RESERVE_MAX_WAIT_MIN} 分钟仍未清空，释放地块改种普通作物: ${expired2x2Groups.map(group => group.landIds.join(',')).join(' | ')}`, {
+      module: 'farm', event: '预留2x2土地', result: 'expired',
+      groups: expired2x2Groups.map(group => group.landIds.join(',')),
+      waitMinutes: TWO_BY_TWO_RESERVE_MAX_WAIT_MIN,
+    });
+  }
   const reservedLandIdSet = new Set(reservations.flatMap(group => group.landIds));
   const emptySet = new Set((emptyLandIds || []).map(toNum).filter(Boolean));
   const readyGroups = reservations.filter(group => group.landIds.every(id => emptySet.has(id)));

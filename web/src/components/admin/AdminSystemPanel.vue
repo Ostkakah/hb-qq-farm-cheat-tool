@@ -3,11 +3,13 @@ import type { CaptureConfig, SystemConfig } from '@/composables/useAdminSystemCo
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
+import AutostartCard from '@/components/settings/AutostartCard.vue'
 
 interface OptionItem {
   label: string
   value: string
 }
+
 
 const props = withDefaults(defineProps<{
   section: 'system' | 'capture' | 'qq-login'
@@ -36,6 +38,7 @@ defineEmits<{
 
 const localSystemConfig = defineModel<SystemConfig>('localSystemConfig', { required: true })
 const localCaptureConfig = defineModel<CaptureConfig>('localCaptureConfig', { required: true })
+
 </script>
 
 <template>
@@ -174,6 +177,8 @@ const localCaptureConfig = defineModel<CaptureConfig>('localCaptureConfig', { re
           </BaseButton>
         </div>
       </div>
+
+      <AutostartCard v-if="props.section === 'system'" />
 
       <div v-if="props.section === 'capture'" class="border border-gray-200 rounded-lg bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
         <h4 class="mb-3 flex items-center gap-2 text-base text-gray-900 font-bold dark:text-gray-100">

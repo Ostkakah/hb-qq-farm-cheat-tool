@@ -78,6 +78,30 @@ async function bootstrap() {
             error: err && err.message ? err.message : String(err),
         });
     });
+
+    // 开机自启默认开启：面板起来后确保「登录即启动」的计划任务已注册，
+    // 这样机器重启/重新登录后机器人能自己回来，不需要人工点启动。
+    // 注册失败只记录日志，不能拖垮面板启动（面板上的开关仍可手动开关）。
+    void (async () => {
+        try {
+            const autostart = require('./src/services/bot-autostart');
+            const result = await autostart.ensureInstalled();
+            if (result.installed) {
+                mainLogger.info('开机自启任务已就位', {
+                    taskName: autostart.TASK_NAME,
+                    action: result.skipped,
+                });
+            } else if (result.skipped === 'failed') {
+                mainLogger.warn('开机自启任务注册失败，可在面板系统设置里手动开启', {
+                    error: result.error,
+                });
+            }
+        } catch (err) {
+            mainLogger.warn('开机自启任务检查跳过', {
+                error: err && err.message ? err.message : String(err),
+            });
+        }
+    })();
 }
 
 bootstrap().catch((err) => {

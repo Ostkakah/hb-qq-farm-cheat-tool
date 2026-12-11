@@ -115,6 +115,9 @@ export function useAutomationSettings({
   const localAutoCodeRefresh = ref({
     enabled: false,
     intervalMinutes: 60,
+    // 被顶号（玩家在手机上登了同一个号）后是否自动顶回去；关闭 = 把号让给手机
+    kickoutRelogin: true,
+    kickoutDelayMinutes: 5,
   })
 
   const automationSaving = ref(false)
@@ -180,6 +183,8 @@ export function useAutomationSettings({
       localAutoCodeRefresh.value = {
         enabled: settings.value.autoCodeRefresh?.enabled === true,
         intervalMinutes: normalizeAutoCodeRefreshInterval(settings.value.autoCodeRefresh?.intervalMinutes),
+        kickoutRelogin: settings.value.autoCodeRefresh?.kickoutRelogin !== false,
+        kickoutDelayMinutes: normalizeKickoutDelayMinutes(settings.value.autoCodeRefresh?.kickoutDelayMinutes),
       }
     }
   }
@@ -197,6 +202,16 @@ export function useAutomationSettings({
     return Math.max(1, Math.min(1440, Math.round(minutes)))
   }
 
+  // 顶回延迟：0 = 立刻顶回；未配置时用 5 分钟
+  function normalizeKickoutDelayMinutes(value: unknown) {
+    if (value === undefined || value === null)
+      return 5
+    const minutes = Number(value)
+    if (!Number.isFinite(minutes))
+      return 5
+    return Math.max(0, Math.min(120, Math.round(minutes)))
+  }
+
   async function saveAutomationSettings() {
     if (!currentAccountId.value)
       return
@@ -204,6 +219,8 @@ export function useAutomationSettings({
     automationSaving.value = true
     try {
       localAutoCodeRefresh.value.intervalMinutes = normalizeAutoCodeRefreshInterval(localAutoCodeRefresh.value.intervalMinutes)
+      localAutoCodeRefresh.value.kickoutDelayMinutes = normalizeKickoutDelayMinutes(localAutoCodeRefresh.value.kickoutDelayMinutes)
+      localAutoCodeRefresh.value.kickoutRelogin = localAutoCodeRefresh.value.kickoutRelogin !== false
       localAutomationSettings.value.automation.qixi_friend_priority = normalizeQixiFriendPriority(localAutomationSettings.value.automation.qixi_friend_priority)
       const fullSettings = {
         ...settings.value,

@@ -87,6 +87,13 @@ function createAutoCodeRefreshService(deps) {
     return {
       enabled: cfg && cfg.enabled === true,
       intervalMinutes: Math.max(1, Math.min(1440, Number(cfg && cfg.intervalMinutes) || 60)),
+      // 被顶号后是否自动顶回（按账号配置）。关掉 = 把号让给手机，
+      // 机器人不再和手机抢这个号，代价是这个号在手机上期间不种菜。
+      kickoutRelogin: !(cfg && cfg.kickoutRelogin === false),
+      // 顶回延迟（分钟）：0 = 立刻顶回。按账号配置，未配置时用环境变量默认值。
+      kickoutDelayMinutes: cfg && cfg.kickoutDelayMinutes != null
+        ? Math.max(0, Math.min(120, Number(cfg.kickoutDelayMinutes) || 0))
+        : KICKOUT_RELOGIN_DELAY_MIN,
     };
   }
 
@@ -377,12 +384,21 @@ function createAutoCodeRefreshService(deps) {
     if (!cfg.enabled) return false;
     const account = findAccount(accountId);
     if (!account || account.platform !== 'wx' || !account.loginBuffer) return false;
+    // 被顶号后不自动顶回（按账号配置）：把号让给手机，机器人不再和手机抢。
+    if (!cfg.kickoutRelogin) {
+      log('系统', `账号 ${account.name} 被顶下线后不自动顶回（该账号已设置为手机优先）`, {
+        accountId: String(accountId), accountName: account.name, reason,
+      });
+      return false;
+    }
     const recovery = getRecoveryState(accountId);
     // 达到上限时不停摆：降级成 30 分钟一次的重试，并重置计数。
     // 原来的「熔断」是永久放弃，账号会一直离线到进程重启 —— 这比多试几次糟糕得多。
     const degraded = recovery.attempts >= MAX_DAILY_RECOVERIES
       || recovery.failures >= MAX_CONSECUTIVE_FAILURES;
-    const delayMs = degraded ? DEGRADED_RELOGIN_DELAY_MS : KICKOUT_RELOGIN_DELAY_MS;
+    const delayMs = degraded
+      ? DEGRADED_RELOGIN_DELAY_MS
+      : Math.max(0, Number(cfg.kickoutDelayMinutes) || 0) * 60 * 1000;
     if (degraded) {
       addAccountLog('auto_relogin_degraded',
         `自动恢复次数已达上限，${Math.round(DEGRADED_RELOGIN_DELAY_MS / 60000)} 分钟后重试`,
@@ -391,12 +407,21 @@ function createAutoCodeRefreshService(deps) {
       recovery.failures = 0;
     }
     const taskName = `relogin_${String(accountId || '')}`;
-    scheduler.clear(taskName);
+    // 已经在排队重登时不要把截止时间往后推。
+    // 反复被顶（玩家在手机上每隔几分钟登一次同一个号）会让每次顶号都重新排一次
+    // 5 分钟倒计时，结果 bot 永远等不到重登窗口 —— 账号一直离线，田就一直空着。
+    // 保持最早的那个截止时间，才能保证第一次机会就把号顶回来。
+    if (scheduler.has(taskName)) {
+      log('系统', `账号 ${account.name} 已有待执行的重登，保持原定时间不再延后`, {
+        accountId: String(accountId), accountName: account.name, reason,
+      });
+      return true;
+    }
     scheduler.setTimeoutTask(taskName, delayMs, () => {
       refreshAccountCode(accountId, reason);
     });
     const minutes = Math.round(delayMs / 60000);
-    log('系统', `账号 ${account.name} 将在 ${minutes} 分钟后自动刷新凭证并重登（被顶号后会自动顶回去）`, {
+    log('系统', `账号 ${account.name} 将在 ${minutes > 0 ? `${minutes} 分钟后` : '下一次巡检时'}自动刷新凭证并重登（被顶号后会自动顶回去）`, {
       accountId: String(accountId), accountName: account.name, reason,
     });
     return true;
