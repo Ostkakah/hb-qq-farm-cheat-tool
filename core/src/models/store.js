@@ -5,6 +5,7 @@ const { getDataFile, ensureDataDir } = require('../config/runtime-paths');
 const { readTextFile, readJsonFile, writeJsonFileAtomic } = require('../services/json-db');
 const { compareBagSeedGameOrder } = require('../utils/bag-seed-order');
 const { getItemImageById, isFeaturedSeedId } = require('../config/gameConfig');
+const { LAND_TYPES } = require('../config/land-types');
 const {
     normalizePolicy: normalizeRanchPolicy,
     SETTINGS_KEYS: RANCH_SETTINGS_KEYS,
@@ -223,6 +224,7 @@ const ALLOWED_PLANTING_STRATEGIES = [
 const ALLOWED_BAG_SEED_FALLBACK_STRATEGIES = ALLOWED_PLANTING_STRATEGIES.filter(
     s => s !== 'bag_priority' && s !== 'task_priority'
 );
+const PLANTING_LAND_TYPE_SET = new Set(LAND_TYPES.map(land => land.type));
 const PUSHOO_CHANNELS = new Set([
     'webhook', 'qmsg', 'serverchan', 'pushplus', 'pushplushxtrip',
     'dingtalk', 'wecom', 'bark', 'gocqhttp', 'onebot', 'atri',
@@ -599,6 +601,8 @@ const DEFAULT_ACCOUNT_CONFIG = {
         kickoutDelayMinutes: 5
     },
     plantingStrategy: 'max_exp',
+    plantingLandOverrides: {},
+    twoByTwoRegion: { enabled: false, landIds: [] },
     prioritize2x2Crops: false,
     auto2x2SyncBuy: false,
     prioritizeGrowthTasks: false,
@@ -717,6 +721,49 @@ function normalizeBagSeedFallbackStrategy(rawStrategy, fallback = 'level') {
     const strategy = String(rawStrategy || '').trim();
     if (ALLOWED_BAG_SEED_FALLBACK_STRATEGIES.includes(strategy)) return strategy;
     return fallback;
+}
+
+/**
+ * 归一化「按土地类型指定种子」配置。
+ * 结构：{ [landType]: { seedId } }
+ * - seedId：指定该土地类型只种这个种子，0 表示不指定（跟随全局种植策略）
+ * 未指定的土地类型、或 seedId 为 0 的记录都会被丢弃，避免留下无效配置。
+ */
+function normalizeLandPlantingOverrides(raw) {
+    const input = raw && typeof raw === 'object' ? raw : {};
+    const result = {};
+    for (const [rawType, rawRule] of Object.entries(input)) {
+        const landType = String(rawType || '').trim().toLowerCase();
+        if (!PLANTING_LAND_TYPE_SET.has(landType)) continue;
+        const rule = rawRule && typeof rawRule === 'object' ? rawRule : {};
+        const seedId = Math.max(0, Math.floor(Number(rule.seedId) || 0));
+        if (!seedId) continue;
+        result[landType] = { seedId };
+    }
+    return result;
+}
+
+/**
+ * 归一化「2x2 优先区域」配置。
+ * 结构：{ enabled: boolean, landIds: number[] }
+ * - enabled：是否启用区域限定
+ * - landIds：允许种 2x2 作物的地块 ID 列表（空数组表示不限定，沿用全农场行为）
+ * 地块 ID 必须是正整数并去重排序；enabled 为 false 时 landIds 一并清空，
+ * 避免留下"已关闭但仍带区域"的歧义配置。
+ */
+function normalizeTwoByTwoRegion(raw) {
+    const input = raw && typeof raw === 'object' ? raw : {};
+    const enabled = input.enabled === true;
+    if (!enabled) return { enabled: false, landIds: [] };
+    const landIds = [];
+    for (const item of (Array.isArray(input.landIds) ? input.landIds : [])) {
+        const landId = Number.parseInt(item, 10);
+        if (!Number.isFinite(landId) || landId <= 0) continue;
+        if (landIds.includes(landId)) continue;
+        landIds.push(landId);
+    }
+    landIds.sort((a, b) => a - b);
+    return { enabled: true, landIds };
 }
 
 function normalizeFertilizerLandTypes(rawTypes, fallback = DEFAULT_FERTILIZER_LAND_TYPES) {
@@ -878,6 +925,8 @@ function cloneAccountConfig(config = DEFAULT_ACCOUNT_CONFIG) {
         friendListMode: config.friendListMode === 'whitelist' ? 'whitelist' : 'blacklist',
         plantingStrategy: ALLOWED_PLANTING_STRATEGIES.includes(String(config.plantingStrategy || ''))
             ? String(config.plantingStrategy) : DEFAULT_ACCOUNT_CONFIG.plantingStrategy,
+        plantingLandOverrides: normalizeLandPlantingOverrides(config.plantingLandOverrides),
+        twoByTwoRegion: normalizeTwoByTwoRegion(config.twoByTwoRegion),
         prioritize2x2Crops: config.prioritize2x2Crops === true,
         prioritizeGrowthTasks: config.prioritizeGrowthTasks === true,
         plantBlacklist: plantBlacklist.map(Number).filter(n => Number.isFinite(n) && n > 0),
@@ -1012,6 +1061,16 @@ function normalizeAccountConfig(raw, fallbackConfig = accountFallbackConfig) {
         cfg.plantingStrategy = input.plantingStrategy;
     }
 
+    // 按土地类型选种
+    if (input.plantingLandOverrides !== undefined && input.plantingLandOverrides !== null) {
+        cfg.plantingLandOverrides = normalizeLandPlantingOverrides(input.plantingLandOverrides);
+    }
+
+    // 2x2 优先区域
+    if (input.twoByTwoRegion !== undefined && input.twoByTwoRegion !== null) {
+        cfg.twoByTwoRegion = normalizeTwoByTwoRegion(input.twoByTwoRegion);
+    }
+
     if (input.prioritize2x2Crops !== undefined && input.prioritize2x2Crops !== null) {
         cfg.prioritize2x2Crops = input.prioritize2x2Crops === true;
     }
@@ -1134,6 +1193,8 @@ function pickDefaultPlanConfig(raw) {
         automation: { ...cfg.automation },
         autoCodeRefresh: { ...cfg.autoCodeRefresh },
         plantingStrategy: cfg.plantingStrategy,
+        plantingLandOverrides: normalizeLandPlantingOverrides(cfg.plantingLandOverrides),
+        twoByTwoRegion: normalizeTwoByTwoRegion(cfg.twoByTwoRegion),
         prioritize2x2Crops: cfg.prioritize2x2Crops === true,
         auto2x2SyncBuy: cfg.auto2x2SyncBuy === true,
         plantSeedPriority: [...(cfg.plantSeedPriority || [])],
@@ -1492,6 +1553,8 @@ function getConfigSnapshot(accountId) {
         automation: auto,
         autoCodeRefresh: { ...cfg.autoCodeRefresh },
         plantingStrategy: cfg.plantingStrategy,
+        plantingLandOverrides: normalizeLandPlantingOverrides(cfg.plantingLandOverrides),
+        twoByTwoRegion: normalizeTwoByTwoRegion(cfg.twoByTwoRegion),
         prioritize2x2Crops: cfg.prioritize2x2Crops === true,
         auto2x2SyncBuy: cfg.auto2x2SyncBuy === true,
         plantSeedPriority: [...(cfg.plantSeedPriority || [])],
@@ -1570,6 +1633,12 @@ function applyConfigSnapshot(patch = {}, opts = {}) {
 
     if (patch.plantingStrategy && ALLOWED_PLANTING_STRATEGIES.includes(patch.plantingStrategy)) {
         cfg.plantingStrategy = patch.plantingStrategy;
+    }
+    if (patch.plantingLandOverrides !== undefined && patch.plantingLandOverrides !== null) {
+        cfg.plantingLandOverrides = normalizeLandPlantingOverrides(patch.plantingLandOverrides);
+    }
+    if (patch.twoByTwoRegion !== undefined && patch.twoByTwoRegion !== null) {
+        cfg.twoByTwoRegion = normalizeTwoByTwoRegion(patch.twoByTwoRegion);
     }
     if (patch.prioritize2x2Crops !== undefined && patch.prioritize2x2Crops !== null) {
         cfg.prioritize2x2Crops = patch.prioritize2x2Crops === true;
@@ -1720,6 +1789,22 @@ function isAutomationOn(key, accountId) {
 
 function getPlantingStrategy(accountId) {
     return getAccountConfigSnapshot(accountId).plantingStrategy;
+}
+
+/**
+ * 按土地类型的选种覆盖配置。
+ * 返回 { [landType]: { strategy, seedId } }，缺省类型表示跟随全局种植策略。
+ */
+function getPlantingLandOverrides(accountId) {
+    return normalizeLandPlantingOverrides(getAccountConfigSnapshot(accountId).plantingLandOverrides);
+}
+
+/**
+ * 2x2 优先区域配置。
+ * 返回 { enabled, landIds }；enabled 为 false 表示未启用区域限定。
+ */
+function getTwoByTwoRegion(accountId) {
+    return normalizeTwoByTwoRegion(getAccountConfigSnapshot(accountId).twoByTwoRegion);
 }
 
 function getPrioritizeGrowthTasks(accountId) {
@@ -2413,6 +2498,8 @@ module.exports = {
     setCapitalMode,
     isAutomationOn,
     getPlantingStrategy,
+    getPlantingLandOverrides,
+    getTwoByTwoRegion,
     getPrioritize2x2Crops,
     getAuto2x2SyncBuy,
     getPlantSeedPriority,
@@ -2517,6 +2604,8 @@ module.exports._test = {
     getInactiveActivityAutomationKeys,
     applyPluginAutomationRegistry,
     normalizePluginAutomationValue,
+    normalizeLandPlantingOverrides,
+    normalizeTwoByTwoRegion,
     getLocalDateKey,
     normalizeFriendDogInfoCache
 };

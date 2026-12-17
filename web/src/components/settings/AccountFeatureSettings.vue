@@ -1,15 +1,18 @@
 <script setup lang="ts">
+import type { PluginInfo } from '@/stores/plugins'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '@/api'
+import LandTypeSeedSettings from '@/components/settings/LandTypeSeedSettings.vue'
 import StrategySettingsTab from '@/components/settings/StrategySettingsTab.vue'
 import StrategyTimingPanel from '@/components/settings/StrategyTimingPanel.vue'
+import TwoByTwoRegionSettings from '@/components/settings/TwoByTwoRegionSettings.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 import { CHARITY_FLOWER_ACTIVITY_WINDOW, isWithinActivityWindowMs, PET_DIARY_ACTIVITY_WINDOW, RAIN_POEM_ACTIVITY_WINDOW, SHARE_REWARD_ACTIVITY_WINDOW, WISH_SIGN_ACTIVITY_WINDOW } from '@/constants/activity-windows'
 import { usePlantBlacklistStore } from '@/stores/plant-blacklist'
-import { usePluginsStore, type PluginInfo } from '@/stores/plugins'
+import { usePluginsStore } from '@/stores/plugins'
 
 type ModuleKey = 'planting' | 'fertilizer' | 'friends' | 'steal' | 'merchant' | 'activity'
 
@@ -451,6 +454,18 @@ watch(() => props.currentAccountId, () => {
                   :available-seeds="availableSeeds"
                 />
               </section>
+
+              <LandTypeSeedSettings
+                v-model:overrides="strategy.plantingLandOverrides"
+                :account-id="currentAccountId"
+                :available-seeds="availableSeeds"
+              />
+
+              <TwoByTwoRegionSettings
+                v-model:region="strategy.twoByTwoRegion"
+                :prioritize-2x2-crops="strategy.prioritize2x2Crops"
+                @enable-two-by-two="strategy.prioritize2x2Crops = true"
+              />
             </div>
 
             <div v-else-if="activeModule === 'fertilizer'" class="space-y-5">
@@ -803,7 +818,7 @@ watch(() => props.currentAccountId, () => {
                   <template v-for="spec in group.specs" :key="`${group.plugin.id}-${spec.key}`">
                     <label v-if="spec.type === 'select'" class="min-w-0 border border-cyan-100 rounded-lg bg-white/80 px-3 py-2.5 text-sm dark:border-gray-700 dark:bg-gray-900/40">
                       <span class="text-gray-800 font-medium dark:text-gray-200">{{ spec.label }}</span>
-                      <select v-model.number="automation.automation[spec.key]" class="mt-2 w-full rounded border p-2 dark:bg-gray-900">
+                      <select v-model.number="automation.automation[spec.key]" class="mt-2 w-full border rounded p-2 dark:bg-gray-900">
                         <option v-for="option in spec.options" :key="option.value" :value="option.value">{{ option.label }}</option>
                       </select>
                       <p v-if="spec.detail" class="mt-1 text-xs text-gray-500 leading-5 dark:text-gray-400">

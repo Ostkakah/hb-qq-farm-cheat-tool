@@ -52,6 +52,8 @@ function createRuntimeState(deps) {
         return {
             automation: store.getAutomation(accountId),
             plantingStrategy: store.getPlantingStrategy(accountId),
+            plantingLandOverrides: store.getPlantingLandOverrides(accountId),
+            twoByTwoRegion: store.getTwoByTwoRegion(accountId),
             prioritize2x2Crops: store.getPrioritize2x2Crops(accountId),
             prioritizeGrowthTasks: store.getPrioritizeGrowthTasks(accountId),
             intervals: store.getIntervals(accountId),

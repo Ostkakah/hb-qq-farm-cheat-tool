@@ -36,6 +36,8 @@ export function useStrategySettings({
 
   const localStrategySettings = ref({
     plantingStrategy: 'max_exp',
+    plantingLandOverrides: {} as Record<string, { seedId: number }>,
+    twoByTwoRegion: { enabled: false, landIds: [] } as { enabled: boolean, landIds: number[] },
     prioritize2x2Crops: false,
     auto2x2SyncBuy: false,
     prioritizeGrowthTasks: false,
@@ -156,6 +158,8 @@ export function useStrategySettings({
         plantingStrategy: settings.value.prioritizeGrowthTasks === true
           ? 'task_priority'
           : settings.value.plantingStrategy,
+        plantingLandOverrides: settings.value.plantingLandOverrides ?? {},
+        twoByTwoRegion: settings.value.twoByTwoRegion ?? { enabled: false, landIds: [] },
         prioritize2x2Crops: settings.value.prioritize2x2Crops === true,
         auto2x2SyncBuy: settings.value.auto2x2SyncBuy === true,
         prioritizeGrowthTasks: settings.value.prioritizeGrowthTasks === true,

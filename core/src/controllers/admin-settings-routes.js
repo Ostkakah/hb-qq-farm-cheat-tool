@@ -85,6 +85,14 @@ function buildSettingsPayload(store, accountId, currentUser) {
   return {
     intervals: accountId ? store.getIntervals(accountId) : {},
     plantingStrategy: accountId ? store.getPlantingStrategy(accountId) : null,
+    plantingLandOverrides:
+      accountId && typeof store.getPlantingLandOverrides === "function"
+        ? store.getPlantingLandOverrides(accountId)
+        : {},
+    twoByTwoRegion:
+      accountId && typeof store.getTwoByTwoRegion === "function"
+        ? store.getTwoByTwoRegion(accountId)
+        : { enabled: false, landIds: [] },
     prioritizeGrowthTasks: accountId ? store.getPrioritizeGrowthTasks(accountId) : false,
     prioritize2x2Crops:
       accountId && typeof store.getPrioritize2x2Crops === "function"

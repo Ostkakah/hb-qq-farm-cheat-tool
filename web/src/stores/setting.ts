@@ -138,6 +138,8 @@ export interface AutoCodeRefreshConfig {
 
 export interface SettingsState {
   plantingStrategy: string
+  plantingLandOverrides: Record<string, { seedId: number }>
+  twoByTwoRegion: { enabled: boolean, landIds: number[] }
   prioritize2x2Crops: boolean
   auto2x2SyncBuy: boolean
   prioritizeGrowthTasks: boolean
@@ -199,9 +201,43 @@ function normalizeOfflineReminder(input: Partial<OfflineConfig> | null | undefin
   }
 }
 
+const PLANTING_LAND_TYPES = ['blue', 'purple', 'gold', 'black', 'red', 'normal']
+
+function normalizeTwoByTwoRegion(input: unknown): { enabled: boolean, landIds: number[] } {
+  const source = input && typeof input === 'object' ? (input as Record<string, any>) : {}
+  if (source.enabled !== true)
+    return { enabled: false, landIds: [] }
+  const landIds: number[] = []
+  for (const item of (Array.isArray(source.landIds) ? source.landIds : [])) {
+    const landId = Math.floor(Number(item) || 0)
+    if (landId <= 0 || landIds.includes(landId))
+      continue
+    landIds.push(landId)
+  }
+  landIds.sort((a, b) => a - b)
+  return { enabled: true, landIds }
+}
+
+function normalizeLandOverrides(input: unknown): Record<string, { seedId: number }> {
+  const source = input && typeof input === 'object' ? (input as Record<string, any>) : {}
+  const result: Record<string, { seedId: number }> = {}
+  for (const [type, rule] of Object.entries(source)) {
+    const key = String(type || '').trim().toLowerCase()
+    if (!PLANTING_LAND_TYPES.includes(key))
+      continue
+    const seedId = Math.floor(Number(rule?.seedId) || 0)
+    if (seedId <= 0)
+      continue
+    result[key] = { seedId }
+  }
+  return result
+}
+
 export const useSettingStore = defineStore('setting', () => {
   const settings = ref<SettingsState>({
     plantingStrategy: 'max_exp',
+    plantingLandOverrides: {},
+    twoByTwoRegion: { enabled: false, landIds: [] },
     prioritize2x2Crops: false,
     auto2x2SyncBuy: false,
     prioritizeGrowthTasks: false,
@@ -239,6 +275,8 @@ export const useSettingStore = defineStore('setting', () => {
   function clearSettingsState() {
     settings.value = {
       plantingStrategy: 'max_exp',
+      plantingLandOverrides: {},
+      twoByTwoRegion: { enabled: false, landIds: [] },
       prioritize2x2Crops: false,
       auto2x2SyncBuy: false,
       prioritizeGrowthTasks: false,
@@ -282,6 +320,8 @@ export const useSettingStore = defineStore('setting', () => {
       if (data && data.ok && data.data) {
         const d = data.data
         settings.value.plantingStrategy = d.plantingStrategy || d.strategy || 'max_exp'
+        settings.value.plantingLandOverrides = normalizeLandOverrides(d.plantingLandOverrides)
+        settings.value.twoByTwoRegion = normalizeTwoByTwoRegion(d.twoByTwoRegion)
         settings.value.prioritize2x2Crops = d.prioritize2x2Crops === true
         settings.value.auto2x2SyncBuy = d.auto2x2SyncBuy === true
         settings.value.prioritizeGrowthTasks = d.prioritizeGrowthTasks === true
@@ -324,6 +364,8 @@ export const useSettingStore = defineStore('setting', () => {
     try {
       const settingsPayload = {
         plantingStrategy: newSettings.plantingStrategy,
+        plantingLandOverrides: newSettings.plantingLandOverrides ?? {},
+        twoByTwoRegion: newSettings.twoByTwoRegion ?? { enabled: false, landIds: [] },
         prioritize2x2Crops: newSettings.prioritize2x2Crops === true,
         auto2x2SyncBuy: newSettings.auto2x2SyncBuy === true,
         prioritizeGrowthTasks: newSettings.prioritizeGrowthTasks === true,

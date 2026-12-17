@@ -1,7 +1,7 @@
 const { CONFIG } = require('../config/config');
 const { getUserState, isConnected, networkEvents } = require('../utils/network');
 const { toNum, log, logWarn, randomDelay } = require('../utils/utils');
-const { isAutomationOn, getAutomation, getPrioritize2x2Crops } = require('../models/store');
+const { isAutomationOn, getAutomation, getPrioritize2x2Crops, getTwoByTwoRegion } = require('../models/store');
 const { recordOperation } = require('./stats');
 const { createScheduler } = require('./scheduler');
 const { getAllLands, harvest, farming, unlockLand, upgradeLand } = require('./farm-api');
@@ -159,7 +159,9 @@ async function runFarmOperation(opType) {
       deadLands = [...new Set([...deadLands, ...removeResult.removable])];
     }
 
-    const shouldRefresh2x2 = shouldRefresh2x2Plan && getPrioritize2x2Crops();
+    // 限定 2x2 区域时，即使没有空地也要刷新预留计划（等区域内腾出整块地）。
+    const twoByTwoRegion = getTwoByTwoRegion();
+    const shouldRefresh2x2 = shouldRefresh2x2Plan && (getPrioritize2x2Crops() || twoByTwoRegion.enabled);
     if (deadLands.length > 0 || emptyLands.length > 0 || shouldRefresh2x2) {
       try {
         const plantResult = await autoPlantEmptyLands(deadLands, emptyLands, lands);

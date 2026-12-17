@@ -314,6 +314,8 @@ function createDataProvider(deps) {
             const s = settings && typeof settings === 'object' ? settings : {};
             const patch = {
                 plantingStrategy: s.plantingStrategy !== undefined ? s.plantingStrategy : s.strategy,
+                plantingLandOverrides: s.plantingLandOverrides,
+                twoByTwoRegion: s.twoByTwoRegion,
                 prioritize2x2Crops: s.prioritize2x2Crops,
                 prioritizeGrowthTasks: s.prioritizeGrowthTasks,
                 intervals: s.intervals,
@@ -344,6 +346,8 @@ function createDataProvider(deps) {
             }
             return {
                 strategy: store.getPlantingStrategy(id),
+                plantingLandOverrides: store.getPlantingLandOverrides(id),
+                twoByTwoRegion: store.getTwoByTwoRegion(id),
                 prioritize2x2Crops: store.getPrioritize2x2Crops(id),
                 prioritizeGrowthTasks: store.getPrioritizeGrowthTasks(id),
                 intervals: store.getIntervals(id),

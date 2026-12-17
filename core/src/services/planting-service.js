@@ -2,8 +2,11 @@ const { sendMsgAsync, getUserState, getWsErrorState } = require('../utils/networ
 const { types } = require('../utils/proto');
 const { toNum, toLong, toTimeSec, getServerTimeSec, log, logWarn, sleep } = require('../utils/utils');
 const { getPlantNameBySeedId, getPlantGrowTime, formatGrowTime, getAllSeeds, getPlantBySeedId, getPlantById, getItemById, isEventSeedId, isFeaturedSeedId } = require('../config/gameConfig');
+const { getLandTypeByLevel, FERTILIZER_LAND_TYPE_LABELS } = require('../config/land-types');
 const {
   getPlantingStrategy,
+  getPlantingLandOverrides,
+  getTwoByTwoRegion,
   syncBagSeedPriority,
   getBagSeedFallbackStrategy,
   getPrioritize2x2Crops,
@@ -221,6 +224,144 @@ function getCurrentAccountId() {
   return String((userState && userState.accountId) || process.env.FARM_ACCOUNT_ID || '').trim();
 }
 
+/**
+ * 构建 地块ID → 土地类型 的映射。
+ * 土地类型由地块自身的 level 决定（1 普通 / 2 红 / 3 黑 / 4 金 / 5 紫 / 6 蓝）。
+ */
+function buildLandTypeMap(lands) {
+  const map = new Map();
+  for (const land of (Array.isArray(lands) ? lands : [])) {
+    const landId = toNum(land && land.id);
+    if (!landId) continue;
+    const landType = getLandTypeByLevel(land && land.level);
+    // 与施肥/展示口径保持一致：等级缺失或越界的土地按普通地处理。
+    map.set(landId, landType === 'unknown' ? 'normal' : landType);
+  }
+  return map;
+}
+
+/**
+ * 查找指定种子在种子商店中的商品（用于按土地类型指定种子后自动补种）。
+ * @returns {Promise<{ goodsId: number, price: number, limit: number } | null>} 可购买商品信息，不可购买时返回 null
+ */
+async function findShopGoodsBySeedId(seedId, userLevel) {
+  const targetSeedId = toNum(seedId);
+  if (!targetSeedId) return null;
+  if (targetSeedId === PASTURE_GRASS_SEED_ID) {
+    const pasture = buildPastureGrassCandidate(await getPastureGrassGoods(), Number(userLevel) || 0);
+    return pasture ? { goodsId: pasture.goodsId, price: pasture.price, limit: 0 } : null;
+  }
+  let shopInfo;
+  try {
+    const seedShopId = await getSeedShopId();
+    shopInfo = await getShopInfo(seedShopId);
+  } catch {
+    return null;
+  }
+  const goods = (Array.isArray(shopInfo?.goods_list) ? shopInfo.goods_list : [])
+    .find(item => toNum(item.item_id) === targetSeedId && item.unlocked);
+  if (!goods) return null;
+  for (const cond of (goods.conds || [])) {
+    if (toNum(cond.type) === 1 && (Number(userLevel) || 0) < toNum(cond.param)) return null;
+  }
+  const limitCount = toNum(goods.limit_count);
+  const boughtNum = toNum(goods.bought_num);
+  if (limitCount > 0 && boughtNum >= limitCount) return null;
+  const price = toNum(goods.price);
+  if (price <= 0) return null;
+  return {
+    goodsId: toNum(goods.id),
+    price,
+    limit: limitCount > 0 ? Math.max(0, limitCount - boughtNum) : 0,
+  };
+}
+
+/**
+ * 在指定地块上种指定种子：背包里已有的先用掉，不足的部分从商店购买补齐。
+ * @param {number} seedId - 种子 ID
+ * @param {number[]} landIds - 目标地块 ID 列表
+ * @param {object} userState - 用户状态（金币、等级）
+ * @returns {{ plantedLands: number[], plantedCount: number, occupiedCount: number, failedLandIds: number[] }} 种植结果与未能种植的地块
+ */
+async function plantSpecificSeedOnLands(seedId, landIds, userState) {
+  const targetSeedId = toNum(seedId);
+  const failedLandIds = [];
+  const result = { plantedLands: [], plantedCount: 0, occupiedCount: 0, failedLandIds };
+  if (!targetSeedId || !landIds.length) return result;
+
+  if (getPlantSizeBySeedId(targetSeedId) !== 1) {
+    logWarn('种植', `指定种子 ${targetSeedId} 是多格作物，不能用于单格种植`, {
+      module: 'farm', event: '种植种子', result: 'skip', seedId: targetSeedId,
+    });
+    failedLandIds.push(...landIds);
+    return result;
+  }
+
+  const seedName = getPlantNameBySeedId(targetSeedId);
+  let bagCount = 0;
+  try {
+    const bagSeeds = await getBagSeeds();
+    bagCount = Math.max(0, Number(bagSeeds.find(seed => Number(seed.seedId) === targetSeedId)?.count) || 0);
+  } catch {
+    bagCount = 0;
+  }
+
+  let remaining = [...landIds];
+  if (bagCount > 0 && remaining.length) {
+    const use = Math.min(bagCount, remaining.length);
+    const planted = await plantSeeds(targetSeedId, remaining.slice(0, use), { maxPlantCount: use });
+    result.plantedLands.push(...planted.plantedLandIds);
+    result.plantedCount += planted.planted;
+    result.occupiedCount += planted.occupiedLandIds.length > 0 ? planted.occupiedLandIds.length : planted.planted;
+    const used = new Set(planted.occupiedLandIds.map(Number));
+    remaining = remaining.filter(id => !used.has(Number(id)));
+  }
+
+  if (remaining.length) {
+    const goods = await findShopGoodsBySeedId(targetSeedId, Number(userState?.level) || 0);
+    if (!goods) {
+      logWarn('种植', `${seedName || targetSeedId} 无法购买，剩余 ${remaining.length} 块地改用默认策略`, {
+        module: 'farm', event: '种植种子', result: 'skip', seedId: targetSeedId,
+      });
+      failedLandIds.push(...remaining);
+      return result;
+    }
+    const affordable = Math.floor((Number(userState?.gold) || 0) / goods.price);
+    const buyCount = Math.min(remaining.length, Math.max(0, affordable), goods.limit || remaining.length);
+    if (buyCount <= 0) {
+      logWarn('种植', `金币不足，无法补种 ${seedName || targetSeedId}`, {
+        module: 'farm', event: '购买种子跳过', result: 'insufficient_gold',
+        seedId: targetSeedId, need: remaining.length, current: userState?.gold,
+      });
+      failedLandIds.push(...remaining);
+      return result;
+    }
+    try {
+      const buyResult = await buyGoods(goods.goodsId, buyCount, goods.price);
+      let finalSeedId = targetSeedId;
+      const item = (buyResult?.get_items || [])[0];
+      if (item && toNum(item.id) > 0) finalSeedId = toNum(item.id);
+      userState.gold = Math.max(0, (Number(userState?.gold) || 0) - buyCount * goods.price);
+      const planted = await plantSeeds(finalSeedId, remaining.slice(0, buyCount), { maxPlantCount: buyCount });
+      result.plantedLands.push(...planted.plantedLandIds);
+      result.plantedCount += planted.planted;
+      result.occupiedCount += planted.occupiedLandIds.length > 0 ? planted.occupiedLandIds.length : planted.planted;
+      const used = new Set(planted.occupiedLandIds.map(Number));
+      remaining = remaining.filter(id => !used.has(Number(id)));
+      log('种植', `已在 ${planted.planted} 块地种植指定种子 ${seedName || finalSeedId}`, {
+        module: 'farm', event: '种植种子', result: 'ok', seedId: finalSeedId, count: planted.planted,
+      });
+    } catch (err) {
+      logWarn('种植', `指定种子 ${seedName || targetSeedId} 购买或种植失败: ${err.message}`, {
+        module: 'farm', event: '种植种子', result: 'error', seedId: targetSeedId,
+      });
+    }
+  }
+
+  failedLandIds.push(...remaining);
+  return result;
+}
+
 // ─── 编码/解码 ───
 
 /** 编码种植请求 */
@@ -257,14 +398,30 @@ function groupKey(landIds) {
   return [...landIds].map(Number).sort((a, b) => a - b).join('-');
 }
 
-/** 构建所有合法 2x2 组合；协议锚点为左下角。 */
-function build2x2LandGroups(lands) {
+/**
+ * 构建所有合法 2x2 组合；协议锚点为左下角。
+ * @param {Array} lands - 全农场地块快照
+ * @param {object} [options] - { excludedLandIds, regionLandIds }
+ *   - excludedLandIds：这些地块不参与 2x2（已按土地类型指定种子的地块）
+ *   - regionLandIds：限定区域，只有四块地全部落在区域内的 2x2 才是候选。
+ *     传 null 表示不限区域；传空集合表示区域内没有可用地块，一个 2x2 都不种。
+ */
+function build2x2LandGroups(lands, options = {}) {
+  const { excludedLandIds = null, regionLandIds = null } = options || {};
   const unlockedIds = new Set(
     (Array.isArray(lands) ? lands : [])
       .filter(land => land?.unlocked)
       .map(land => toNum(land.id))
       .filter(Boolean)
   );
+  const excluded = excludedLandIds instanceof Set
+    ? excludedLandIds
+    : new Set((Array.isArray(excludedLandIds) ? excludedLandIds : []).map(toNum).filter(Boolean));
+  const region = regionLandIds === null || regionLandIds === undefined
+    ? null
+    : regionLandIds instanceof Set
+      ? regionLandIds
+      : new Set((Array.isArray(regionLandIds) ? regionLandIds : []).map(toNum).filter(Boolean));
   const groups = [];
 
   for (let bottomRow = 1; bottomRow < FARM_ROWS; bottomRow++) {
@@ -277,6 +434,10 @@ function build2x2LandGroups(lands) {
         masterLandId - FARM_COLUMNS + 1,
       ];
       if (!landIds.every(id => unlockedIds.has(id))) continue;
+      // 已按土地类型指定种子的地块不参与 2x2 预留，避免被四格作物占走。
+      if (landIds.some(id => excluded.has(id))) continue;
+      // 限定区域时，四块地必须全部在区域内，否则区域外的土地会被种上 2x2。
+      if (region !== null && !landIds.every(id => region.has(id))) continue;
       groups.push({
         key: groupKey(landIds),
         masterLandId,
@@ -518,14 +679,21 @@ async function plant2x2Seed(seedId, group) {
   };
 }
 
-async function plantPrioritized2x2Crops(emptyLandIds, lands, accountId) {
-  if (!getPrioritize2x2Crops(accountId)) {
+async function plantPrioritized2x2Crops(emptyLandIds, lands, accountId, options = {}) {
+  const { excludedLandIds = null } = options || {};
+  // 2x2 优先种植的开关有两个来源：全局「优先 2×2 作物」开关，或限定区域。
+  // 区域配置同时收窄范围：限定区域后，只有四块地全部落在区域内的 2x2 才是候选，
+  // 区域外的土地永不种 2x2；区域为空则一个 2x2 都不种。
+  const region = getTwoByTwoRegion(accountId);
+  const globalEnabled = getPrioritize2x2Crops(accountId);
+  if (!globalEnabled && !region.enabled) {
     reserved2x2GroupKeys = [];
     reserved2x2Since.clear();
     expired2x2Groups = [];
     last2x2WaitingSignature = '';
     return { reservedLandIds: [], plantedMasterIds: [], plantedCount: 0, occupiedCount: 0 };
   }
+  const regionLandIds = region.enabled ? new Set(region.landIds) : null;
 
   let bagSeeds;
   try {
@@ -557,7 +725,7 @@ async function plantPrioritized2x2Crops(emptyLandIds, lands, accountId) {
     return { reservedLandIds: [], plantedMasterIds: [], plantedCount: 0, occupiedCount: 0 };
   }
 
-  const groups = build2x2LandGroups(lands);
+  const groups = build2x2LandGroups(lands, { excludedLandIds, regionLandIds });
   expired2x2Groups = [];
   const reservations = select2x2Reservations(
     groups,
@@ -1279,7 +1447,27 @@ async function autoPlantEmptyLands(deadLandIds, emptyLandIds, lands = []) {
       return result;
     }
   }
-  const size2Result = await plantPrioritized2x2Crops(allEmptyLands, lands, accountId);
+  // 按土地类型指定种子的地块：先算出它们的范围，
+  // 这些地块不参与 2x2 预留，2x2 结束后再单独种植。
+  const overrides = getPlantingLandOverrides(accountId);
+  const landTypeMap = buildLandTypeMap(lands);
+  const overrideLandIds = new Set();
+  if (Object.keys(overrides).length > 0) {
+    for (const land of (Array.isArray(lands) ? lands : [])) {
+      const landId = toNum(land && land.id);
+      if (!landId) continue;
+      const landType = landTypeMap.get(landId);
+      if (landType && overrides[landType]) overrideLandIds.add(landId);
+    }
+  }
+
+  const size2Result = await plantPrioritized2x2Crops(allEmptyLands, lands, accountId, { excludedLandIds: overrideLandIds });
+  if (overrideLandIds.size > 0) {
+    log('种植', `${overrideLandIds.size} 块已指定种子的土地不参与 2x2 预留`, {
+      module: 'farm', event: '按土地类型种植', result: 'reserved',
+      count: overrideLandIds.size,
+    });
+  }
   const reservedLandSet = new Set(size2Result.reservedLandIds || []);
   const normalEmptyLands = allEmptyLands.filter(id => !reservedLandSet.has(Number(id)));
   result.reservedLandIds = [...reservedLandSet];
@@ -1294,11 +1482,48 @@ async function autoPlantEmptyLands(deadLandIds, emptyLandIds, lands = []) {
   if (allEmptyLands.length === 0) return result;
   if (normalEmptyLands.length === 0) return result;
 
+  // 按土地类型分组：配置了指定种子的土地先单独处理，
+  // 未配置或种植失败的地块继续走全局种植策略。
+  let remainingLands = normalEmptyLands;
+  if (overrideLandIds.size > 0) {
+    const groups = new Map();
+    for (const landId of normalEmptyLands) {
+      const landType = landTypeMap.get(Number(landId));
+      if (!landType || !overrides[landType]) continue;
+      if (!groups.has(landType)) groups.set(landType, []);
+      groups.get(landType).push(Number(landId));
+    }
+
+    const fallbackLandIds = new Set();
+    for (const [landType, landIds] of groups) {
+      const override = overrides[landType];
+      const planted = await plantSpecificSeedOnLands(override.seedId, landIds, userState);
+      if (planted.plantedLands.length) {
+        result.plantedLands.push(...planted.plantedLands);
+        result.plantedCount += planted.plantedCount;
+        result.occupiedCount += planted.occupiedCount;
+        await runFertilizerByConfig(planted.plantedLands);
+        log('种植', `${FERTILIZER_LAND_TYPE_LABELS[landType] || landType} 土地已按配置种植 ${planted.plantedLands.length} 块`, {
+          module: 'farm', event: '按土地类型种植', result: 'ok',
+          landType, count: planted.plantedLands.length,
+        });
+      }
+      for (const failedId of planted.failedLandIds) fallbackLandIds.add(Number(failedId));
+    }
+
+    remainingLands = normalEmptyLands.filter((landId) => {
+      const landType = landTypeMap.get(Number(landId));
+      if (!landType || !overrides[landType]) return true;
+      return fallbackLandIds.has(Number(landId));
+    });
+    if (remainingLands.length === 0) return result;
+  }
+
   // 背包优先策略
   if (strategy === 'bag_priority') {
     let bagResult;
     try {
-      bagResult = await plantFromBagSeeds(normalEmptyLands, accountId);
+      bagResult = await plantFromBagSeeds(remainingLands, accountId);
     } catch (err) {
       logWarn('种植', `读取背包种子失败，本轮跳过第二优先策略以避免误购: ${err.message}`, {
         module: 'farm', event: '种植种子', result: 'bag_load_error'
@@ -1335,7 +1560,7 @@ async function autoPlantEmptyLands(deadLandIds, emptyLandIds, lands = []) {
 
   // 商店购买种植
   const fallbackStrategy = strategy === 'task_priority' ? getBagSeedFallbackStrategy(accountId) : undefined;
-  const shopResult = await plantFromShop(normalEmptyLands, userState, fallbackStrategy, accountId);
+  const shopResult = await plantFromShop(remainingLands, userState, fallbackStrategy, accountId);
   result.plantedLands.push(...(shopResult.plantedLands || []));
   result.plantedCount += Number(shopResult.plantedCount || 0);
   result.occupiedCount += Number(shopResult.occupiedCount || 0);
